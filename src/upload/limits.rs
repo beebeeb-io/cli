@@ -131,10 +131,7 @@ impl ChunkLimits {
 
     /// Spec §7: a bounded number of thumbnail decodes at once across the files, the source read charged to the
     /// budget at `source_bytes`. Hold both until the decode is done.
-    pub(crate) async fn thumbnail_turn(
-        self: &Arc<Self>,
-        source_bytes: u64,
-    ) -> (OwnedSemaphorePermit, BufferShare) {
+    pub(crate) async fn thumbnail_turn(self: &Arc<Self>, source_bytes: u64) -> (OwnedSemaphorePermit, BufferShare) {
         let turn = Arc::clone(&self.thumbnail_turn)
             .acquire_owned()
             .await
