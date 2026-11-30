@@ -321,6 +321,7 @@ pub(crate) async fn write_manifest(
             device,
             existing,
             &crate::upload::NoopProgress,
+            &crate::upload::limits::ChunkLimits::single(),
         )
         .await
         .map(|_| ())
