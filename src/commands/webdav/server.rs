@@ -274,7 +274,7 @@ pub(super) async fn handle_webdav(State(state): State<Arc<DavState>>, req: Reque
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string());
             if let Err(r) = check_lock(&state, &path, if_token.as_deref()).await {
-                return r;
+                return *r;
             }
             let body_bytes = match axum::body::to_bytes(req.into_body(), usize::MAX).await {
                 Ok(b) => b.to_vec(),
@@ -288,7 +288,7 @@ pub(super) async fn handle_webdav(State(state): State<Arc<DavState>>, req: Reque
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string());
             if let Err(r) = check_lock(&state, &path, if_token.as_deref()).await {
-                return r;
+                return *r;
             }
             delete_response(&state, &path, if_match.as_deref()).await
         }
