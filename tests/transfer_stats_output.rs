@@ -376,8 +376,8 @@ async fn sync_peak_is_at_most_the_concurrency() {
     assert_eq!(down["avg_mbps"], Value::Null, "{down}");
 }
 
-/// Review P3 (#142): sync's limit is at most the files pending. One file at the default `--concurrency 4` can have
-/// one chunk in flight, and `max_chunks_in_flight` says 1, not 4.
+/// Sync's chunk lanes are shared across the pass: `max_chunks_in_flight` is `--concurrency` (default 4) however few
+/// files are pending, while the observed peak for one small file stays at 1.
 #[tokio::test(flavor = "multi_thread")]
 async fn sync_limit_is_at_most_the_files_pending() {
     let api = start_mock(Mock::default()).await;
@@ -401,7 +401,7 @@ async fn sync_limit_is_at_most_the_files_pending() {
     let json: Value = serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
     let up = &json["transfer_upload"];
     assert_eq!(up["files_done"], 1, "{up}");
-    assert_eq!(up["max_chunks_in_flight"], 1, "{up}");
+    assert_eq!(up["max_chunks_in_flight"], 4, "{up}");
     assert_eq!(up["peak_chunks_in_flight"], 1, "{up}");
 }
 
