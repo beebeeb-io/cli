@@ -9,20 +9,20 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use beebeeb_core::chunk_stream::{ChunkEncryptor, EncryptedChunk};
 use bytes::Bytes;
-use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
+use futures_util::StreamExt;
 
 use super::CHANNEL_CAP;
 use crate::api::ApiClient;
 use crate::interrupt::Interrupt;
-use crate::upload::INTERRUPTED;
 use crate::upload::limits::{Admission, BufferShare, ChunkLimits};
 use crate::upload::session::AttemptErr;
+use crate::upload::INTERRUPTED;
 use crate::upload::{FileProgress, Held, InFlight, Route, Tally};
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -261,6 +261,10 @@ pub(super) async fn run_pipeline(
     let mut waiting: Option<(EncryptedChunk, BufferShare)> = None;
 
     while consumer_err.is_none() {
+        // Shutdown (`bb sync` Ctrl-C): a chunk already taken off the channel is not sent.
+        if waiting.is_some() && shutdown.load(Ordering::Relaxed) {
+            waiting = None;
+        }
         // Take a new chunk only while there is room and nothing is stopping the run.
         let may_take = !sealing_done
             && waiting.is_none()
@@ -299,7 +303,7 @@ pub(super) async fn run_pipeline(
                     }
                 }
             }
-            slot = limits.chunk_slot(), if waiting.is_some() => {
+            slot = limits.chunk_slot(), if waiting.is_some() && !shutdown.load(Ordering::Relaxed) => {
                 if let Some((chunk, share)) = waiting.take() {
                     in_flight.push(chunk_put(
                         api, direct, &upload_id, upload_session_id, shutdown, file_prog, route, chunk, share, slot,

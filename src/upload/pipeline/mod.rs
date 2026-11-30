@@ -1053,11 +1053,25 @@ pub(super) async fn maybe_upload_thumbnail(
         return;
     }
     // Spec §7: one at a time across the files of a push, the source read charged to the budget at its cap. The
-    // decoder's own working memory is outside the budget, as in `bb sync`.
-    let _turn = limits.thumbnail_turn(MAX_THUMBNAIL_SOURCE_BYTES).await;
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(_) => return,
+    // decoder's own working memory is outside the budget, as in `bb sync`. The turn protects the source read
+    // (budget + one decode at a time); it is released before the POSTs so the network lanes stay parallel.
+    let mime_owned = mime.map(str::to_owned);
+    let (small, large) = {
+        let _turn = limits.thumbnail_turn(MAX_THUMBNAIL_SOURCE_BYTES).await;
+        let path = path.to_path_buf();
+        let decoded = tokio::task::spawn_blocking(move || {
+            let bytes = std::fs::read(&path).ok()?;
+            let m = mime_owned.as_deref();
+            Some((
+                crate::thumbnail::generate_from_file(&bytes, m),
+                crate::thumbnail::generate_large_from_file(&bytes, m),
+            ))
+        })
+        .await;
+        match decoded {
+            Ok(Some(pair)) => pair,
+            _ => return,
+        }
     };
     let derived;
     let file_key = if let Some(key) = explicit_key {
@@ -1067,13 +1081,13 @@ pub(super) async fn maybe_upload_thumbnail(
         &derived
     };
 
-    if let Some(thumb) = crate::thumbnail::generate_from_file(&bytes, mime) {
+    if let Some(thumb) = small {
         // Same pin rule as the content and the name.
         if let Ok(enc) = seal_thumbnail(file_key, &thumb.data, pin) {
             let _ = api.upload_thumbnail(server_id, enc).await;
         }
     }
-    if let Some(large) = crate::thumbnail::generate_large_from_file(&bytes, mime) {
+    if let Some(large) = large {
         if let Ok(enc) = seal_thumbnail(file_key, &large.data, pin) {
             let _ = api.upload_thumbnail_large(server_id, enc).await;
         }
