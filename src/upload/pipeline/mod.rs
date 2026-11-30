@@ -37,6 +37,10 @@ pub(super) use crate::transfer_stats::CHUNK_OVERHEAD;
 /// measures the peak through the real loop, so a change to the loop has to change this constant.
 pub(crate) const CHUNKS_IN_FLIGHT_PER_FILE: u32 = 1;
 
+/// A NEW upload of fewer chunks than this goes over the API route: the direct route's grant + commit cost more
+/// round trips than the chunk PUT it saves (rate-classes-and-chunk-ladder 02b).
+pub(crate) const DIRECT_UPLOAD_MIN_CHUNKS: u64 = 2;
+
 /// Encrypt and upload one file with constant memory and honest progress.
 ///
 /// Shared by `bb sync` (called inside the `buffer_unordered` closure, so files
@@ -713,7 +717,10 @@ pub(super) async fn upload_attempt(
         // already given up in this run, and none was given up in this process within the trust period: when direct
         // is broken server-wide, each further file would pay an init, its tries, an abandon and a second init. (A
         // file already in flight when the first one gives up still pays it: the bound is the files in flight.)
-        let offer = if direct_given_up || api.direct_upload_failed_recently() {
+        let offer = if direct_given_up
+            || (chunk_count as u64) < DIRECT_UPLOAD_MIN_CHUNKS
+            || api.direct_upload_failed_recently()
+        {
             None
         } else {
             api.direct_upload_offer().await.discovery()
