@@ -47,8 +47,9 @@ pub(crate) struct ChunkLimits {
     peak: AtomicU64,
     /// One per chunk in flight, across every file sharing these limits (spec §7: ≤ `asked`).
     slots: Arc<Semaphore>,
-    /// Thumbnails run one at a time across the files sharing these limits (spec §7).
-    thumbnail_turn: tokio::sync::Mutex<()>,
+    /// Decodes run at most `asked` (capped at 4) at a time across the files sharing these limits: the decoder's
+    /// working memory is outside the budget, so this bounds it, but one at a time serialized the lanes.
+    thumbnail_turn: Arc<Semaphore>,
 }
 
 impl ChunkLimits {
@@ -60,7 +61,7 @@ impl ChunkLimits {
             held: AtomicU64::new(0),
             peak: AtomicU64::new(0),
             slots: Arc::new(Semaphore::new(asked as usize)),
-            thumbnail_turn: tokio::sync::Mutex::new(()),
+            thumbnail_turn: Arc::new(Semaphore::new(asked.min(4) as usize)),
         })
     }
 
@@ -128,14 +129,17 @@ impl ChunkLimits {
             .expect("the slot semaphore is never closed")
     }
 
-    /// Spec §7: one thumbnail at a time across the files, its source read charged to the budget (its 64 MiB cap).
-    /// Hold both until the thumbnail is sent.
+    /// Spec §7: a bounded number of thumbnail decodes at once across the files, the source read charged to the
+    /// budget at `source_bytes`. Hold both until the decode is done.
     pub(crate) async fn thumbnail_turn(
         self: &Arc<Self>,
-        source_cap: u64,
-    ) -> (tokio::sync::MutexGuard<'_, ()>, BufferShare) {
-        let turn = self.thumbnail_turn.lock().await;
-        (turn, self.share(source_cap).await)
+        source_bytes: u64,
+    ) -> (OwnedSemaphorePermit, BufferShare) {
+        let turn = Arc::clone(&self.thumbnail_turn)
+            .acquire_owned()
+            .await
+            .expect("the turn semaphore is never closed");
+        (turn, self.share(source_bytes.max(1)).await)
     }
 
     /// The bytes every live share holds now (a test instrument).

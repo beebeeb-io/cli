@@ -1057,7 +1057,7 @@ pub(super) async fn maybe_upload_thumbnail(
     // (budget + one decode at a time); it is released before the POSTs so the network lanes stay parallel.
     let mime_owned = mime.map(str::to_owned);
     let (small, large) = {
-        let _turn = limits.thumbnail_turn(MAX_THUMBNAIL_SOURCE_BYTES).await;
+        let _turn = limits.thumbnail_turn(size).await;
         let path = path.to_path_buf();
         let decoded = tokio::task::spawn_blocking(move || {
             let bytes = std::fs::read(&path).ok()?;
