@@ -738,6 +738,7 @@ pub async fn run(
                     let resolved = remote_files.get(&rel).and_then(|r| r.resolved.clone());
                     let progress = &progress;
                     let limit = &limit;
+                    let pass_limits = &pass_limits;
                     let shutdown = Arc::clone(&shutdown);
                     async move {
                         let share = UploadShare::new(progress, limit, index as u32, plan);
@@ -840,7 +841,7 @@ pub async fn run(
                                 concurrency: concurrency as u32,
                                 unrecorded_resume_concurrency: concurrency as u32,
                                 chunks_in_flight: concurrency as u32,
-                                limits: pass_limits.clone(),
+                                limits: Arc::clone(pass_limits),
                                 interrupt: None,
                                 shutdown,
                                 read_row: None,
