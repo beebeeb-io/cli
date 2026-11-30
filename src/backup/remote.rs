@@ -437,6 +437,7 @@ pub(crate) enum Uploaded {
 
 /// Upload `path` (read in place) as `name` into `parent`: a new file, or with
 /// `replace` a new version of that file.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn upload(
     api: &ApiClient,
     master_key: &Arc<MasterKey>,
