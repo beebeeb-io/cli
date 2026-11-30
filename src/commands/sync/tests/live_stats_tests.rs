@@ -226,15 +226,14 @@ fn the_plan_reads_the_sidecar_once() {
 }
 
 /// Review P3 (#143): the upload phase opens the run's limit before any driver has reported its own, so `bb sync -v`
-/// never reads `0/0 in flight` while the write checks run. It is `min(--concurrency, files pending)` files, one chunk
-/// each; `RunLimit` refines it as each driver reports.
+/// never reads `0/0 in flight` while the write checks run. It is `--concurrency` chunk lanes, whatever is pending; `RunLimit` refines it as each driver reports.
 #[test]
 fn the_limit_is_open_before_any_driver_reports() {
     use super::{UploadShare, open_limit};
     use crate::transfer_view::sink::{Level, RunLimit};
     let direction = crate::transfer_stats::Direction::Upload;
     // (concurrency, files pending, the limit the view shows): more files than `--concurrency`, and fewer.
-    for (concurrency, pending, shown) in [(4u32, 6usize, 4u32), (4, 2, 2)] {
+    for (concurrency, pending, shown) in [(4u32, 6usize, 4u32), (4, 2, 4)] {
         let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let (live, _) = LiveProgress::for_test(direction, Level::Verbose, 80, clock);
         for _ in 0..pending {
