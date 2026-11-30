@@ -22,6 +22,9 @@ use uuid::Uuid;
 use crate::api::ApiClient;
 use crate::upload::ChunkProgress;
 
+/// Chunks of one large file sent at once (the shared `ChunkLimits` still caps all files together at 4).
+pub(crate) const BACKUP_CHUNK_LANES: u32 = 4;
+
 fn rows(listing: &Value) -> Vec<Value> {
     listing
         .get("files")
@@ -481,9 +484,9 @@ pub(crate) async fn upload(
         replace_pin: pin,
         replace_file_key: key,
         parent_id: Some(parent),
-        concurrency: 1,
+        concurrency: BACKUP_CHUNK_LANES,
         unrecorded_resume_concurrency: 1,
-        chunks_in_flight: crate::upload::CHUNKS_IN_FLIGHT_PER_FILE,
+        chunks_in_flight: BACKUP_CHUNK_LANES,
         limits: Arc::clone(limits),
         interrupt: None,
         shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
