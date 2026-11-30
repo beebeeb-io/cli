@@ -444,6 +444,7 @@ pub(crate) async fn upload(
     parent: Uuid,
     replace: Option<Uuid>,
     progress: &dyn ChunkProgress,
+    limits: &Arc<crate::upload::limits::ChunkLimits>,
 ) -> Result<Uploaded, String> {
     let (file_id, resume_tag, base, pin, key) = match replace {
         None => {
@@ -481,7 +482,7 @@ pub(crate) async fn upload(
         concurrency: 1,
         unrecorded_resume_concurrency: 1,
         chunks_in_flight: crate::upload::CHUNKS_IN_FLIGHT_PER_FILE,
-        limits: crate::upload::limits::ChunkLimits::single(),
+        limits: Arc::clone(limits),
         interrupt: None,
         shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         read_row: None,
