@@ -13,6 +13,7 @@ pub struct ReadPin {
 
 impl ReadPin {
     /// Legacy content: no recorded format, no commitment.
+    #[cfg(test)]
     pub const UNRECORDED: Self = Self {
         format: ExpectedChunkFormat::Unrecorded,
         version: None,
