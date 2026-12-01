@@ -22,6 +22,9 @@ use uuid::Uuid;
 use crate::api::ApiClient;
 use crate::upload::ChunkProgress;
 
+/// Chunks of one large file sent at once (the shared `ChunkLimits` still caps all files together at 4).
+pub(crate) const BACKUP_CHUNK_LANES: u32 = 4;
+
 fn rows(listing: &Value) -> Vec<Value> {
     listing
         .get("files")
@@ -321,6 +324,7 @@ pub(crate) async fn write_manifest(
             device,
             existing,
             &crate::upload::NoopProgress,
+            &crate::upload::limits::ChunkLimits::single(),
         )
         .await
         .map(|_| ())
@@ -436,6 +440,7 @@ pub(crate) enum Uploaded {
 
 /// Upload `path` (read in place) as `name` into `parent`: a new file, or with
 /// `replace` a new version of that file.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn upload(
     api: &ApiClient,
     master_key: &Arc<MasterKey>,
@@ -444,6 +449,7 @@ pub(crate) async fn upload(
     parent: Uuid,
     replace: Option<Uuid>,
     progress: &dyn ChunkProgress,
+    limits: &Arc<crate::upload::limits::ChunkLimits>,
 ) -> Result<Uploaded, String> {
     let (file_id, resume_tag, base, pin, key) = match replace {
         None => {
@@ -478,10 +484,10 @@ pub(crate) async fn upload(
         replace_pin: pin,
         replace_file_key: key,
         parent_id: Some(parent),
-        concurrency: 1,
+        concurrency: BACKUP_CHUNK_LANES,
         unrecorded_resume_concurrency: 1,
-        chunks_in_flight: crate::upload::CHUNKS_IN_FLIGHT_PER_FILE,
-        limits: crate::upload::limits::ChunkLimits::single(),
+        chunks_in_flight: BACKUP_CHUNK_LANES,
+        limits: Arc::clone(limits),
         interrupt: None,
         shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         read_row: None,

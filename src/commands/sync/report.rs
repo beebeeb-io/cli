@@ -42,12 +42,12 @@ pub(super) fn transfer_sink(way: Way, moves: bool, verbose: bool) -> LiveProgres
     LiveProgress::new(way, options)
 }
 
-/// The run's limit before any driver has reported its own: `min(--concurrency, files pending)` files, each with its
-/// `CHUNKS_IN_FLIGHT_PER_FILE`. A file's write check runs before its driver does, and the view would read `0/0 in
+/// The run's limit before any driver has reported its own: `--concurrency` chunk lanes shared by the pass (one big
+/// file alone may use them all; with fewer files pending than lanes, only `pending` files send, one chunk each at least). A file's write check runs before its driver does, and the view would read `0/0 in
 /// flight` until then; `RunLimit` refines this as each driver reports.
 pub(super) fn open_limit(live: &LiveProgress, concurrency: u32, pending: usize) {
-    let files = concurrency.min(u32::try_from(pending).unwrap_or(u32::MAX));
-    live.set_limit(files.saturating_mul(crate::upload::CHUNKS_IN_FLIGHT_PER_FILE));
+    let _ = pending;
+    live.set_limit(concurrency);
 }
 
 /// A pending upload's share of the run, as the driver will send it (spec §4.2): at the chunk size of the resume

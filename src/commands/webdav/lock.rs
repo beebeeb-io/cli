@@ -141,8 +141,11 @@ pub(super) async fn unlock_response(state: &Arc<DavState>, path: &str, lock_toke
 /// If the resource IS locked and the client provides the correct token → OK.
 ///
 /// This is permissive: if the lock has expired, we treat it as unlocked.
-#[allow(clippy::result_large_err)] // the refusal is the HTTP response itself
-pub(super) async fn check_lock(state: &Arc<DavState>, path: &str, client_token: Option<&str>) -> Result<(), Response> {
+pub(super) async fn check_lock(
+    state: &Arc<DavState>,
+    path: &str,
+    client_token: Option<&str>,
+) -> Result<(), Box<Response>> {
     let mut locks = state.locks.lock().await;
     let entry = match locks.get(path) {
         Some(e) => e.clone(),
@@ -156,7 +159,9 @@ pub(super) async fn check_lock(state: &Arc<DavState>, path: &str, client_token: 
 
     match client_token {
         Some(tok) if tok == entry.token => Ok(()),
-        Some(_) => Err((StatusCode::LOCKED, "lock token mismatch").into_response()),
-        None => Err((StatusCode::LOCKED, "resource is locked — provide If: (<token>) header").into_response()),
+        Some(_) => Err(Box::new((StatusCode::LOCKED, "lock token mismatch").into_response())),
+        None => Err(Box::new(
+            (StatusCode::LOCKED, "resource is locked — provide If: (<token>) header").into_response(),
+        )),
     }
 }

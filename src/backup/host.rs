@@ -8,6 +8,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
+
 use beebeeb_backup::{BackupHost, DeviceTree, Fingerprint, HostError, UploadRequest};
 use beebeeb_core::backup::{BackupRecord, FolderPresence, RecordRef, RecordState, UploadReason};
 use beebeeb_core::kdf::MasterKey;
@@ -17,7 +20,11 @@ use uuid::Uuid;
 use super::remote::{self, Tree, Uploaded};
 use super::state::Records;
 use crate::api::ApiClient;
+use crate::upload::limits::ChunkLimits;
 use crate::upload::{ChunkProgress, FileProgress};
+
+/// Files a backup drain uploads at once; they share one `ChunkLimits` (the budget `bb push --parallel` uses).
+pub(crate) const BACKUP_FILE_LANES: u32 = 4;
 
 fn host_err(e: impl std::fmt::Display) -> HostError {
     HostError(e.to_string())
@@ -111,15 +118,24 @@ impl<'a> CliHost<'a> {
         self.records.into_inner().unwrap()
     }
 
-    /// Upload everything the pass queued, one file at a time.
+    /// Upload everything the pass queued, up to `BACKUP_FILE_LANES` files at once, started in queue order.
     pub(crate) async fn drain(&self) -> Drained {
         let queue = std::mem::take(&mut *self.queue.lock().unwrap());
+        let limits = ChunkLimits::new(BACKUP_FILE_LANES);
+        let mut queue = queue.into_iter();
+        let mut running = FuturesUnordered::new();
         let mut drained = Drained::default();
-        for req in queue {
-            match self.upload_one(&req).await {
-                Ok(true) => drained.uploaded += 1,
-                Ok(false) => drained.changed_meanwhile += 1,
-                Err(_) => drained.failed += 1,
+        loop {
+            while running.len() < BACKUP_FILE_LANES as usize {
+                let Some(req) = queue.next() else { break };
+                let limits = &limits;
+                running.push(async move { self.upload_one(&req, limits).await });
+            }
+            match running.next().await {
+                Some(Ok(true)) => drained.uploaded += 1,
+                Some(Ok(false)) => drained.changed_meanwhile += 1,
+                Some(Err(_)) => drained.failed += 1,
+                None => break,
             }
         }
         drained.ambiguous = self.ambiguous.load(Ordering::Relaxed);
@@ -128,7 +144,7 @@ impl<'a> CliHost<'a> {
 
     /// `Ok(false)`: the file changed after the pass fingerprinted it, so it
     /// waits for the next run (nothing landed).
-    async fn upload_one(&self, req: &UploadRequest) -> Result<bool, String> {
+    async fn upload_one(&self, req: &UploadRequest, limits: &Arc<ChunkLimits>) -> Result<bool, String> {
         // An unknown file goes on: the upload fails on its own if it really cannot be read.
         if matches!(compare(&req.source_path, &req.fingerprint), Compared::Changed) {
             return Ok(false);
@@ -157,6 +173,7 @@ impl<'a> CliHost<'a> {
             req.parent_id,
             replace,
             &guard,
+            limits,
         )
         .await;
         // A new version of a file the server no longer has comes back as a new
@@ -170,6 +187,7 @@ impl<'a> CliHost<'a> {
                 req.parent_id,
                 None,
                 &guard,
+                limits,
             )
             .await;
         }

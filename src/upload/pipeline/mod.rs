@@ -38,6 +38,10 @@ pub(super) use crate::transfer_stats::CHUNK_OVERHEAD;
 /// measures the peak through the real loop, so a change to the loop has to change this constant.
 pub(crate) const CHUNKS_IN_FLIGHT_PER_FILE: u32 = 1;
 
+/// A NEW upload of fewer chunks than this goes over the API route: the direct route's grant + commit cost more
+/// round trips than the chunk PUT it saves (rate-classes-and-chunk-ladder 02b).
+pub(crate) const DIRECT_UPLOAD_MIN_CHUNKS: u64 = 2;
+
 /// Encrypt and upload one file with constant memory and honest progress.
 ///
 /// Shared by `bb sync` (called inside the `buffer_unordered` closure, so files
@@ -742,7 +746,10 @@ pub(super) async fn upload_attempt(
         // already given up in this run, and none was given up in this process within the trust period: when direct
         // is broken server-wide, each further file would pay an init, its tries, an abandon and a second init. (A
         // file already in flight when the first one gives up still pays it: the bound is the files in flight.)
-        let offer = if direct_given_up || api.direct_upload_failed_recently() {
+        let offer = if direct_given_up
+            || (chunk_count as u64) < DIRECT_UPLOAD_MIN_CHUNKS
+            || api.direct_upload_failed_recently()
+        {
             None
         } else {
             api.direct_upload_offer().await.discovery()
@@ -1082,11 +1089,40 @@ pub(super) async fn maybe_upload_thumbnail(
         return;
     }
     // Spec §7: one at a time across the files of a push, the source read charged to the budget at its cap. The
-    // decoder's own working memory is outside the budget, as in `bb sync`.
-    let _turn = limits.thumbnail_turn(MAX_THUMBNAIL_SOURCE_BYTES).await;
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(_) => return,
+    // decoder's own working memory is outside the budget, as in `bb sync`. The turn protects the source read
+    // (budget + one decode at a time); it is released before the POSTs so the network lanes stay parallel.
+    let mime_owned = mime.map(str::to_owned);
+    let (small, large) = {
+        let _turn = limits.thumbnail_turn(size).await;
+        let path = path.to_path_buf();
+        // Read the file and its header (dimensions only, no decode) first.
+        let read = tokio::task::spawn_blocking(move || {
+            let bytes = std::fs::read(&path).ok()?;
+            let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+                .with_guessed_format()
+                .ok()?
+                .into_dimensions()
+                .ok()?;
+            Some((bytes, w, h))
+        })
+        .await;
+        let Ok(Some((bytes, w, h))) = read else { return };
+        // The decoder's working memory is charged to the shared decode budget; the permit moves into the
+        // blocking task, so it is released when the decode ends, whatever way (error or panic).
+        let permit = limits.decode_memory(crate::upload::limits::decode_estimate(w, h)).await;
+        let decoded = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let m = mime_owned.as_deref();
+            Some((
+                crate::thumbnail::generate_from_file(&bytes, m),
+                crate::thumbnail::generate_large_from_file(&bytes, m),
+            ))
+        })
+        .await;
+        match decoded {
+            Ok(Some(pair)) => pair,
+            _ => return,
+        }
     };
     let derived;
     let file_key = if let Some(key) = explicit_key {
@@ -1096,13 +1132,13 @@ pub(super) async fn maybe_upload_thumbnail(
         &derived
     };
 
-    if let Some(thumb) = crate::thumbnail::generate_from_file(&bytes, mime) {
+    if let Some(thumb) = small {
         // Same pin rule as the content and the name.
         if let Ok(enc) = seal_thumbnail(file_key, &thumb.data, pin) {
             let _ = api.upload_thumbnail(server_id, enc).await;
         }
     }
-    if let Some(large) = crate::thumbnail::generate_large_from_file(&bytes, mime) {
+    if let Some(large) = large {
         if let Ok(enc) = seal_thumbnail(file_key, &large.data, pin) {
             let _ = api.upload_thumbnail_large(server_id, enc).await;
         }

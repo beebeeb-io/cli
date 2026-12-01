@@ -270,7 +270,7 @@ pub(super) async fn put_response(state: &Arc<DavState>, path: &str, body: Vec<u8
         // becomes a new owner item below — so there is no version to check.
         if existing.origin != beebeeb_core::owned_keys::KeyOrigin::RequestContent {
             if let Err(refusal) = write_refusal(state, existing).await {
-                return refusal;
+                return *refusal;
             }
         }
         if let Some(ref eid) = existing.file_id {
@@ -599,7 +599,7 @@ pub(super) async fn move_response(state: &Arc<DavState>, src_path: &str, destina
     // SF-0002: reparenting is a move, but renaming rewrites the name envelope.
     if new_name != src.display_name {
         if let Err(refusal) = write_refusal(state, &src).await {
-            return refusal;
+            return *refusal;
         }
     }
 

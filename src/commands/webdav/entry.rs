@@ -5,19 +5,20 @@ use super::*;
 /// SF-0002: the one write check for a PUT-overwrite or a rename of `entry`.
 /// `Err` is the response: 403 for a read-only row, 503 when the check could not
 /// decide (retryable; the row is not marked read-only).
-#[allow(clippy::result_large_err)] // the refusal is the HTTP response itself
-pub(super) async fn write_refusal(state: &Arc<DavState>, entry: &ResolvedEntry) -> Result<(), Response> {
+pub(super) async fn write_refusal(state: &Arc<DavState>, entry: &ResolvedEntry) -> Result<(), Box<Response>> {
     let Some(file_id) = entry.file_id.as_deref() else {
         return Ok(());
     };
     // P2-10: a plaintext name is read-only for its own reason.
     if entry.read_only && entry.plaintext_name {
-        return Err((StatusCode::FORBIDDEN, crate::owned_keys::PLAINTEXT_NAME_READ_ONLY).into_response());
+        return Err(Box::new(
+            (StatusCode::FORBIDDEN, crate::owned_keys::PLAINTEXT_NAME_READ_ONLY).into_response(),
+        ));
     }
     // R4-B: a row whose request fields could not be classified is read-only
     // with its own one-line reason, never the SF-0002 repair sentence.
     if let Some(reason) = entry.read_only_reason {
-        return Err((StatusCode::FORBIDDEN, reason).into_response());
+        return Err(Box::new((StatusCode::FORBIDDEN, reason).into_response()));
     }
     let target = crate::owned_keys::WriteTarget {
         file_id,
@@ -30,12 +31,12 @@ pub(super) async fn write_refusal(state: &Arc<DavState>, entry: &ResolvedEntry) 
     };
     match crate::owned_keys::write_check(&state.api, &state.master_key, &target).await {
         crate::owned_keys::WriteCheck::Writable => Ok(()),
-        crate::owned_keys::WriteCheck::UpperRepair => {
-            Err((StatusCode::FORBIDDEN, crate::crypto::OWNER_REPAIR_READ_ONLY).into_response())
-        }
-        crate::owned_keys::WriteCheck::Unknown => {
-            Err((StatusCode::SERVICE_UNAVAILABLE, crate::owned_keys::WRITE_CHECK_UNKNOWN).into_response())
-        }
+        crate::owned_keys::WriteCheck::UpperRepair => Err(Box::new(
+            (StatusCode::FORBIDDEN, crate::crypto::OWNER_REPAIR_READ_ONLY).into_response(),
+        )),
+        crate::owned_keys::WriteCheck::Unknown => Err(Box::new(
+            (StatusCode::SERVICE_UNAVAILABLE, crate::owned_keys::WRITE_CHECK_UNKNOWN).into_response(),
+        )),
     }
 }
 
@@ -54,7 +55,7 @@ pub(super) struct ResolvedEntry {
     /// The content's read pin from the file's authenticated metadata
     /// (`crypto::content_pin`, task 1943). `Err` for a collection, or for a file
     /// whose metadata cannot be read (its content is then refused, never guessed).
-    pub(super) pin: Result<crate::crypto::ReadPin, String>,
+    pub(super) pin: Result<beebeeb_core::chunk_stream::ExpectedChunkFormat, String>,
     /// SF-0002: the name resolved under the read-only uppercase repair
     /// convention. PUT-overwrite and rename are refused; move-only is allowed.
     pub(super) read_only: bool,
@@ -79,7 +80,7 @@ pub(super) struct ResolvedEntry {
 }
 
 /// What a collection carries in [`ResolvedEntry::pin`].
-pub(super) fn no_content() -> Result<crate::crypto::ReadPin, String> {
+pub(super) fn no_content() -> Result<beebeeb_core::chunk_stream::ExpectedChunkFormat, String> {
     Err("a collection has no content".to_string())
 }
 
@@ -180,8 +181,8 @@ pub(super) fn decode_file_entry(
                 ResolvedName::Plaintext(text) => text.clone(),
             };
             let pin = match &r.name {
-                ResolvedName::Encrypted(meta) => Ok(crate::crypto::ReadPin::from(meta)),
-                ResolvedName::Plaintext(_) => Ok(crate::crypto::ReadPin::UNRECORDED),
+                ResolvedName::Encrypted(meta) => Ok(meta.chunk_format),
+                ResolvedName::Plaintext(_) => Ok(beebeeb_core::chunk_stream::ExpectedChunkFormat::Unrecorded),
             };
             (
                 name,
