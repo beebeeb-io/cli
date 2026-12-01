@@ -408,8 +408,7 @@ impl Drop for Restore {
     }
 }
 
-/// Two files, `a.txt` then `z/b.txt` (the pass queues them in key order, and the drain uploads one at a time). The
-/// run is held at the init of `a.txt`, `change` is applied to `z/b.txt` meanwhile, then the run goes on.
+/// Two files, `a.txt` and `z/b.txt`. The run is held at the init of both, `change` is applied to `z/b.txt` meanwhile, then the run goes on.
 async fn the_second_file_is_changed_while_the_first_uploads(change: impl FnOnce(&Path)) -> Output {
     let (vault, api, home, env) = setup().await;
     write_file(&home, "solo/a.txt", b"first");
@@ -417,14 +416,19 @@ async fn the_second_file_is_changed_while_the_first_uploads(change: impl FnOnce(
     let out = backup(&home, &api, &env, &["add", "solo"]).await;
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 
-    vault.lock().unwrap().hold_init_named.insert("a.txt".to_string());
+    // Files upload side by side now: hold both inits, so neither is read before `change` is applied.
+    vault
+        .lock()
+        .unwrap()
+        .hold_init_named
+        .extend(["a.txt".to_string(), "b.txt".to_string()]);
     let run = {
         let (home, api, env) = (home.clone(), api.clone(), env.clone());
         tokio::spawn(async move { backup(&home, &api, &env, &["run"]).await })
     };
     let deadline = Instant::now() + Duration::from_secs(60);
-    while vault.lock().unwrap().held_inits == 0 {
-        assert!(Instant::now() < deadline, "the upload never reached its init");
+    while vault.lock().unwrap().held_inits < 2 {
+        assert!(Instant::now() < deadline, "the uploads never reached their inits");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     change(&home.join("solo/z"));
