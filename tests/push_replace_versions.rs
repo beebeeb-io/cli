@@ -51,6 +51,8 @@ struct Vault {
     sessions: BTreeMap<String, Session>,
     /// `base_version_number` of every init, in order (`None` = a new file).
     init_bases: Vec<Option<i64>>,
+    /// A server with `BB_VERSION_METADATA` off: `complete` ignores the sealed name, so a replace keeps the old one.
+    ignore_completion_name: bool,
 }
 
 type Shared = Arc<Mutex<Vault>>;
@@ -199,15 +201,20 @@ async fn start_mock(vault: Shared) -> String {
                     }
                     let version = s.base.map_or(1, |b| b + 1);
                     let id = s.id.clone();
+                    let kept = v.file.as_ref().map(|f| f.name_encrypted.clone());
+                    let name = match (v.ignore_completion_name, kept) {
+                        (true, Some(old)) => old,
+                        _ => sealed.unwrap_or(s.name_encrypted),
+                    };
                     v.file = Some(Current {
                         id: s.id,
                         version,
-                        name_encrypted: sealed.unwrap_or(s.name_encrypted),
+                        name_encrypted: name.clone(),
                         size: s.size,
                         chunk_size: s.chunk_size,
                         frames: s.frames.into_values().collect(),
                     });
-                    Json(json!({ "id": id, "version_number": version })).into_response()
+                    Json(json!({ "id": id, "version_number": version, "name_encrypted": name })).into_response()
                 },
             ),
         )
@@ -331,4 +338,25 @@ async fn replacing_the_same_file_three_times_reaches_version_4() {
         content(4),
         "the pulled file is the LAST upload"
     );
+}
+
+/// A server that does not store the sealed name at `complete` (`BB_VERSION_METADATA` off) would leave the replaced
+/// version's content (v2 frames) behind the OLD name: a version no reader opens. The CLI must say so and exit
+/// non-zero, never report a replace that cannot be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_drops_the_sealed_name_fails_the_replace_loudly() {
+    let vault: Shared = Arc::default();
+    let api = start_mock(vault.clone()).await;
+    let home = scratch_home(&api);
+    let doc = home.join("doc.bin");
+    std::fs::write(&doc, content(1)).unwrap();
+    let out = bb(&home, &["--api", &api, "push", "doc.bin"]).await;
+    assert!(out.status.success(), "first push failed: {}", String::from_utf8_lossy(&out.stderr));
+
+    vault.lock().unwrap().ignore_completion_name = true;
+    std::fs::write(&doc, content(2)).unwrap();
+    let out = bb(&home, &["--api", &api, "push", "--replace", "doc.bin"]).await;
+    assert!(!out.status.success(), "a replace the server stored under the old name must not exit 0");
+    let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("BB_VERSION_METADATA"), "the refusal names the cause: {text}");
 }

@@ -1017,6 +1017,20 @@ pub(super) async fn upload_attempt(
             return Err(session_err(None, e, confirmed));
         }
     };
+    // A v2 version is readable only behind the name that commits to it. A server that stores no version metadata
+    // (BB_VERSION_METADATA off) completes the replace but keeps the OLD name: the new frames then open under no
+    // reader (core: "metadata records chunk format v2 and the content does not open as v2"). Say so, not "done".
+    if let Some(sealed) = version_metadata.as_deref()
+        && let Some(stored) = completed.get("name_encrypted").and_then(|v| v.as_str())
+        && stored != sealed
+    {
+        file_prog.finish(false);
+        return Err(AttemptErr::Other(
+            "the server completed the upload but kept the previous name: it does not store version metadata \
+             (BB_VERSION_METADATA is off), so this version cannot be opened. Update the server first."
+                .to_string(),
+        ));
+    }
     // L13 (SF-0001): the completion answer must name the same item this client
     // minted — before the thumbnail is sealed under it or the outcome reports it.
     if let Err(e) = proposed(spec, file_id).verify(crate::item_id::echoed_id(&completed)) {
