@@ -50,6 +50,19 @@ pub(crate) struct ChunkLimits {
     /// Decodes run at most `asked` (capped at 4) at a time across the files sharing these limits: the decoder's
     /// working memory is outside the budget, so this bounds it, but one at a time serialized the lanes.
     thumbnail_turn: Arc<Semaphore>,
+    /// The decoder's working memory (estimated from the header), shared by the decodes in flight.
+    decode_memory: Arc<Semaphore>,
+}
+
+/// Decoded-pixel memory the thumbnail decodes of one push may hold at once. An image estimated above it runs alone.
+pub(crate) const DECODE_MEMORY_BUDGET: u64 = 256 * 1024 * 1024;
+
+/// Bytes the thumbnail path holds for a `width` x `height` image: the decoded image plus the RGBA copy
+/// `into_rgba8` makes (4 + 4 bytes a pixel, a conservative bound), capped at the whole decode budget.
+pub(crate) fn decode_estimate(width: u32, height: u32) -> u64 {
+    (u64::from(width) * u64::from(height))
+        .saturating_mul(8)
+        .clamp(1, DECODE_MEMORY_BUDGET)
 }
 
 impl ChunkLimits {
@@ -62,6 +75,7 @@ impl ChunkLimits {
             peak: AtomicU64::new(0),
             slots: Arc::new(Semaphore::new(asked as usize)),
             thumbnail_turn: Arc::new(Semaphore::new(asked.min(4) as usize)),
+            decode_memory: Arc::new(Semaphore::new(DECODE_MEMORY_BUDGET as usize)),
         })
     }
 
@@ -137,6 +151,15 @@ impl ChunkLimits {
             .await
             .expect("the turn semaphore is never closed");
         (turn, self.share(source_bytes.max(1)).await)
+    }
+
+    /// Wait until `estimate` bytes (see [`decode_estimate`]) of the decode budget are free; the permit is
+    /// released when dropped, on every path.
+    pub(crate) async fn decode_memory(&self, estimate: u64) -> OwnedSemaphorePermit {
+        Arc::clone(&self.decode_memory)
+            .acquire_many_owned(estimate.clamp(1, DECODE_MEMORY_BUDGET) as u32)
+            .await
+            .expect("the decode semaphore is never closed")
     }
 
     /// The bytes every live share holds now (a test instrument).

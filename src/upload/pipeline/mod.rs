@@ -1059,8 +1059,23 @@ pub(super) async fn maybe_upload_thumbnail(
     let (small, large) = {
         let _turn = limits.thumbnail_turn(size).await;
         let path = path.to_path_buf();
-        let decoded = tokio::task::spawn_blocking(move || {
+        // Read the file and its header (dimensions only, no decode) first.
+        let read = tokio::task::spawn_blocking(move || {
             let bytes = std::fs::read(&path).ok()?;
+            let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+                .with_guessed_format()
+                .ok()?
+                .into_dimensions()
+                .ok()?;
+            Some((bytes, w, h))
+        })
+        .await;
+        let Ok(Some((bytes, w, h))) = read else { return };
+        // The decoder's working memory is charged to the shared decode budget; the permit moves into the
+        // blocking task, so it is released when the decode ends, whatever way (error or panic).
+        let permit = limits.decode_memory(crate::upload::limits::decode_estimate(w, h)).await;
+        let decoded = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let m = mime_owned.as_deref();
             Some((
                 crate::thumbnail::generate_from_file(&bytes, m),
