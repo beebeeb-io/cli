@@ -351,12 +351,22 @@ async fn a_server_that_drops_the_sealed_name_fails_the_replace_loudly() {
     let doc = home.join("doc.bin");
     std::fs::write(&doc, content(1)).unwrap();
     let out = bb(&home, &["--api", &api, "push", "doc.bin"]).await;
-    assert!(out.status.success(), "first push failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "first push failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     vault.lock().unwrap().ignore_completion_name = true;
     std::fs::write(&doc, content(2)).unwrap();
     let out = bb(&home, &["--api", &api, "push", "--replace", "doc.bin"]).await;
-    assert!(!out.status.success(), "a replace the server stored under the old name must not exit 0");
+    assert!(
+        !out.status.success(),
+        "a replace the server stored under the old name must not exit 0"
+    );
     let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("BB_VERSION_METADATA"), "the refusal names the cause: {text}");
+    assert!(
+        text.contains("BB_VERSION_METADATA"),
+        "the refusal names the cause: {text}"
+    );
 }
