@@ -184,3 +184,45 @@ async fn chunk_slots_cap_the_push() {
         .await
         .expect("a freed slot is granted");
 }
+
+#[test]
+fn decode_estimate_is_capped_at_the_budget() {
+    assert_eq!(decode_estimate(1000, 1000), 8_000_000);
+    assert_eq!(decode_estimate(40_000, 40_000), DECODE_MEMORY_BUDGET);
+}
+
+/// Run `n` decodes of `estimate` bytes each; return the most that ran at the same time.
+async fn peak_concurrent_decodes(n: usize, estimate: u64) -> usize {
+    use std::sync::atomic::AtomicUsize;
+    let limits = ChunkLimits::new(8);
+    let live = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let tasks: Vec<_> = (0..n)
+        .map(|_| {
+            let (limits, live, peak) = (Arc::clone(&limits), Arc::clone(&live), Arc::clone(&peak));
+            tokio::spawn(async move {
+                let _permit = limits.decode_memory(estimate).await;
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                live.fetch_sub(1, Ordering::SeqCst);
+            })
+        })
+        .collect();
+    for t in tasks {
+        t.await.expect("task");
+    }
+    peak.load(Ordering::SeqCst)
+}
+
+#[tokio::test(start_paused = true)]
+async fn oversize_decodes_never_run_together() {
+    // Two images each estimated above the whole budget (and one at exactly 192 MiB: two do not fit either).
+    assert_eq!(peak_concurrent_decodes(2, decode_estimate(30_000, 30_000)).await, 1);
+    assert_eq!(peak_concurrent_decodes(4, 192 * MIB).await, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn small_decodes_run_four_at_once() {
+    assert_eq!(peak_concurrent_decodes(4, decode_estimate(1600, 1200)).await, 4);
+}

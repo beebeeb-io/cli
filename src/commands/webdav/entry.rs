@@ -5,18 +5,20 @@ use super::*;
 /// SF-0002: the one write check for a PUT-overwrite or a rename of `entry`.
 /// `Err` is the response: 403 for a read-only row, 503 when the check could not
 /// decide (retryable; the row is not marked read-only).
-pub(super) async fn write_refusal(state: &Arc<DavState>, entry: &ResolvedEntry) -> Result<(), Response> {
+pub(super) async fn write_refusal(state: &Arc<DavState>, entry: &ResolvedEntry) -> Result<(), Box<Response>> {
     let Some(file_id) = entry.file_id.as_deref() else {
         return Ok(());
     };
     // P2-10: a plaintext name is read-only for its own reason.
     if entry.read_only && entry.plaintext_name {
-        return Err((StatusCode::FORBIDDEN, crate::owned_keys::PLAINTEXT_NAME_READ_ONLY).into_response());
+        return Err(Box::new(
+            (StatusCode::FORBIDDEN, crate::owned_keys::PLAINTEXT_NAME_READ_ONLY).into_response(),
+        ));
     }
     // R4-B: a row whose request fields could not be classified is read-only
     // with its own one-line reason, never the SF-0002 repair sentence.
     if let Some(reason) = entry.read_only_reason {
-        return Err((StatusCode::FORBIDDEN, reason).into_response());
+        return Err(Box::new((StatusCode::FORBIDDEN, reason).into_response()));
     }
     let target = crate::owned_keys::WriteTarget {
         file_id,
@@ -29,12 +31,12 @@ pub(super) async fn write_refusal(state: &Arc<DavState>, entry: &ResolvedEntry) 
     };
     match crate::owned_keys::write_check(&state.api, &state.master_key, &target).await {
         crate::owned_keys::WriteCheck::Writable => Ok(()),
-        crate::owned_keys::WriteCheck::UpperRepair => {
-            Err((StatusCode::FORBIDDEN, crate::crypto::OWNER_REPAIR_READ_ONLY).into_response())
-        }
-        crate::owned_keys::WriteCheck::Unknown => {
-            Err((StatusCode::SERVICE_UNAVAILABLE, crate::owned_keys::WRITE_CHECK_UNKNOWN).into_response())
-        }
+        crate::owned_keys::WriteCheck::UpperRepair => Err(Box::new(
+            (StatusCode::FORBIDDEN, crate::crypto::OWNER_REPAIR_READ_ONLY).into_response(),
+        )),
+        crate::owned_keys::WriteCheck::Unknown => Err(Box::new(
+            (StatusCode::SERVICE_UNAVAILABLE, crate::owned_keys::WRITE_CHECK_UNKNOWN).into_response(),
+        )),
     }
 }
 

@@ -719,9 +719,12 @@ pub async fn run(
         if !dry_run {
             open_limit(&progress, concurrency as u32, pending_count);
         }
-        // Each file sends one chunk at a time (its driver sets that); the run's limit is their sum, at most
-        // `--concurrency`.
+        // Each file may use every lane (`chunks_in_flight = --concurrency`); the shared slots cap the run at
+        // `--concurrency` chunks.
         let limit = crate::transfer_view::sink::RunLimit::new(concurrency as u32);
+        // One byte budget and one chunk-slot semaphore for the whole pass: chunks in flight across all files never
+        // exceed `--concurrency`.
+        let pass_limits = crate::upload::limits::ChunkLimits::new(concurrency as u32);
         // The live lines show each file; the plain `↑` lines are for a run without them.
         let show_bars = scan_active && progress.draws_live();
 
@@ -735,6 +738,7 @@ pub async fn run(
                     let resolved = remote_files.get(&rel).and_then(|r| r.resolved.clone());
                     let progress = &progress;
                     let limit = &limit;
+                    let pass_limits = &pass_limits;
                     let shutdown = Arc::clone(&shutdown);
                     async move {
                         let share = UploadShare::new(progress, limit, index as u32, plan);
@@ -836,8 +840,8 @@ pub async fn run(
                                 parent_id,
                                 concurrency: concurrency as u32,
                                 unrecorded_resume_concurrency: concurrency as u32,
-                                chunks_in_flight: crate::upload::CHUNKS_IN_FLIGHT_PER_FILE,
-                                limits: crate::upload::limits::ChunkLimits::single(),
+                                chunks_in_flight: concurrency as u32,
+                                limits: Arc::clone(pass_limits),
                                 interrupt: None,
                                 shutdown,
                                 read_row: None,
