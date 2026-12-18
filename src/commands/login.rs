@@ -423,7 +423,7 @@ async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Resul
         .session_token
         .as_ref()
         .ok_or("Missing session_token in credentials")?;
-    let master_key = Zeroizing::new(B64.encode(signed_in.master_key.as_bytes()));
+    let master_key = Zeroizing::new(B64.encode(*signed_in.master_key.to_bytes()));
     let email = signed_in.email.as_str();
     let secrets = Secrets {
         master_key: Some(master_key),
