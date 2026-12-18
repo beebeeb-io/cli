@@ -7,8 +7,8 @@ use colored::Colorize;
 use crate::account_signin::{is_device_revoked, send, sign_out_revoked};
 use crate::api::ApiClient;
 use crate::config::load_config;
-use beebeeb_core::auth_flow::HttpRequest;
 use beebeeb_core::auth_flow::account_signin::{Approval, ApprovalStep, EndReason, RequestFacts};
+use beebeeb_core::auth_flow::HttpRequest;
 
 fn read_line(prompt: &str) -> Result<String, String> {
     use std::io::{BufRead, Write};
@@ -42,7 +42,8 @@ fn facts_block(f: &RequestFacts) -> String {
     if m.same_network == Some(false) {
         out.push_str(&format!(
             "  {}\n",
-            "Warning: this request comes from a different network than this machine.".custom_color(crate::colors::RED_ERR)
+            "Warning: this request comes from a different network than this machine."
+                .custom_color(crate::colors::RED_ERR)
         ));
     }
     if let Some(words) = &f.check_words {
@@ -61,7 +62,12 @@ fn ended(reason: EndReason) -> String {
 }
 
 /// Send a request; a `device_revoked` answer signs this machine out.
-async fn call(http: &reqwest::Client, api_url: &str, token: &str, req: &HttpRequest) -> Result<beebeeb_core::auth_flow::HttpResponse, String> {
+async fn call(
+    http: &reqwest::Client,
+    api_url: &str,
+    token: &str,
+    req: &HttpRequest,
+) -> Result<beebeeb_core::auth_flow::HttpResponse, String> {
     let resp = send(http, api_url, req, Some(token)).await?;
     if is_device_revoked(resp.status, &resp.body.to_string()) {
         sign_out_revoked();
@@ -90,7 +96,8 @@ pub async fn run(code: Option<String>, assume_yes: bool) -> Result<(), String> {
         Some(c) => c,
         None => read_line("  Code shown on the other device: ")?,
     };
-    let (mut approval, mut req) = Approval::from_typed(&typed).map_err(|_| "A code has 12 letters and digits, like ABCD-EFGH-JKLM.".to_string())?;
+    let (mut approval, mut req) = Approval::from_typed(&typed)
+        .map_err(|_| "A code has 12 letters and digits, like ABCD-EFGH-JKLM.".to_string())?;
 
     loop {
         let resp = call(&http, &api_url, &token, &req).await?;
@@ -107,7 +114,9 @@ pub async fn run(code: Option<String>, assume_yes: bool) -> Result<(), String> {
             }
             ApprovalStep::Review(facts) => {
                 if facts.via == "none" {
-                    return Err("That is a Station code. Approve it in Station or at account.beebeeb.io/device.".into());
+                    return Err(
+                        "That is a Station code. Approve it in Station or at account.beebeeb.io/device.".into(),
+                    );
                 }
                 print!("{}", facts_block(&facts));
                 if !assume_yes {

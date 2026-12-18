@@ -6,7 +6,7 @@
 //! The server announces the flow in its discovery document (`authorization_endpoint`). A server without it gets the
 //! old WebSocket hand-off, unchanged.
 
-use beebeeb_core::auth_flow::account_signin::{FORM_CONTENT_TYPE, form_body, is_form_request};
+use beebeeb_core::auth_flow::account_signin::{form_body, is_form_request, FORM_CONTENT_TYPE};
 use beebeeb_core::auth_flow::{HttpRequest, HttpResponse, Method, RequestAuth};
 
 /// The client id of this program in the server's registry (I5).
@@ -16,7 +16,10 @@ pub const CLIENT_ID: &str = "cli";
 /// missing document, an error or a document without it is "no", and `bb login` uses the old flow.
 pub async fn server_has_shared_flow(api_url: &str) -> bool {
     let client = crate::api::ApiClient::flow_http();
-    let url = format!("{}/.well-known/oauth-authorization-server", api_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/.well-known/oauth-authorization-server",
+        api_url.trim_end_matches('/')
+    );
     let Ok(resp) = client.get(url).send().await else {
         return false;
     };
@@ -112,10 +115,14 @@ mod tests {
 
     #[test]
     fn discovery_without_authorization_endpoint_means_the_old_flow() {
-        assert!(!has_authorization_endpoint(&json!({ "issuer": "x", "device_authorization_endpoint": "y" })));
+        assert!(!has_authorization_endpoint(
+            &json!({ "issuer": "x", "device_authorization_endpoint": "y" })
+        ));
         assert!(!has_authorization_endpoint(&json!({ "authorization_endpoint": "" })));
         assert!(!has_authorization_endpoint(&json!(null)));
-        assert!(has_authorization_endpoint(&json!({ "authorization_endpoint": "https://a/authorize" })));
+        assert!(has_authorization_endpoint(
+            &json!({ "authorization_endpoint": "https://a/authorize" })
+        ));
     }
 
     #[test]
