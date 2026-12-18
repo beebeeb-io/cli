@@ -25,6 +25,12 @@ impl ApiClient {
         })
     }
 
+    /// A bare HTTP client with this program's headers, for the account sign-in flows (`account_signin`), which
+    /// send the requests core hands out themselves.
+    pub(crate) fn flow_http() -> reqwest::Client {
+        build_client_with_origin(std::time::Duration::from_secs(30), None)
+    }
+
     /// [`from_config`](Self::from_config) for a config already in hand.
     pub(super) fn with_config(config: crate::config::Config) -> Self {
         Self::with_config_and_origin(config, None)

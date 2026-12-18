@@ -1,6 +1,7 @@
 //! The `bb` binary: the clap entry point, the output-mode setup and the dispatch
 //! into `commands`.
 
+mod account_signin;
 mod account_state;
 mod api;
 mod backup;
@@ -581,6 +582,10 @@ enum Commands {
     #[command(subcommand)]
     Sessions(SessionsCmd),
 
+    /// Sign in other devices from this one
+    #[command(subcommand)]
+    Devices(DevicesCmd),
+
     /// Where new uploads are stored: Europe (default, we place your files) or one country
     ///
     /// With no subcommand, lists the options (fetched from the API, so new
@@ -942,6 +947,9 @@ async fn main() {
             SessionsCmd::List => commands::sessions::list().await,
             SessionsCmd::Revoke { id } => commands::sessions::revoke(id).await,
             SessionsCmd::RevokeAllOthers { yes } => commands::sessions::revoke_all_others(yes).await,
+        },
+        Commands::Devices(cmd) => match cmd {
+            DevicesCmd::Approve { code, yes } => commands::devices_approve::run(code, yes).await,
         },
         Commands::Region { action } => match action {
             None | Some(RegionCmd::List) => commands::region::list().await,

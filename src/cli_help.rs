@@ -37,6 +37,7 @@ pub(super) const HELP_ACCOUNT_COMMANDS: &[(&str, &str, &str)] = &[
     ("billing", "<action>", "plan, usage, invoices, portal, add-ons"),
     ("2fa", "<action>", "two-factor auth (TOTP) · setup, enable, disable"),
     ("sessions", "<action>", "active sessions across devices · list, revoke"),
+    ("devices", "<action>", "sign in another device from this one · approve"),
     ("passkey", "<action>", "WebAuthn passkeys · list, add, remove"),
     ("region", "[action]", "where new uploads are stored · list, get, set"),
 ];

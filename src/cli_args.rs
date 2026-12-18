@@ -159,6 +159,18 @@ pub(super) enum SessionsCmd {
 }
 
 #[derive(Subcommand)]
+pub(super) enum DevicesCmd {
+    /// Approve another device's sign-in: type the code it shows, review who is asking, confirm with your password
+    Approve {
+        /// The 12-character code the other device shows (asked for when left out)
+        code: Option<String>,
+        /// Skip the "approve this sign-in?" question (the password is still asked)
+        #[arg(short = 'y', long = "yes")]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub(super) enum RegionCmd {
     /// List the storage locations by country, with your current choice marked (default)
     List,

@@ -5,6 +5,7 @@ pub mod backup;
 pub mod billing;
 pub mod config;
 pub mod confirm;
+pub mod devices_approve;
 pub mod login;
 pub mod logout;
 pub mod ls;

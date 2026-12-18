@@ -568,6 +568,10 @@ async fn parse_response_typed(resp: reqwest::Response) -> Result<Value, ApiError
         // the whole parsed body.
         let server = beebeeb_core::api_error::ServerError::parse_body(status.as_u16(), &body);
         let code = server.code.clone();
+        // The owner removed this device: the one answer that signs this machine out (account-signin I7).
+        if crate::account_signin::is_device_revoked(status.as_u16(), &body) {
+            crate::account_signin::sign_out_revoked();
+        }
         // A 401 without a human `message` is the server's generic
         // `ApiError::Unauthorized` — the session token was rejected. Say so,
         // and say how to fix it. The stable `code` is kept untouched, so the

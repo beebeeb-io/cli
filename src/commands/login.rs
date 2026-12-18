@@ -176,18 +176,7 @@ async fn browser_login(headless_flag: bool, store_secrets_in_file: bool) -> Resu
         }
     };
 
-    println!();
-    println!(
-        "  {} Logged in as {}",
-        "✓".green(),
-        email.custom_color(crate::colors::AMBER)
-    );
-    if store == CredentialStore::File {
-        crate::credentials::print_once(&[Notice::Unencrypted {
-            path: crate::config::credentials_path(),
-        }]);
-    }
-
+    print_logged_in(email, store);
     Ok(())
 }
 
@@ -339,6 +328,131 @@ fn spawn_countdown(total_secs: u64) -> tokio::task::JoinHandle<()> {
     })
 }
 
+// ─── Shared account sign-in ──────────────────────────────────────────────────
+
+/// `bb login` on the shared flow: show the address and the 12-character code, open the browser at the plain
+/// address, poll, then store the sign-in exactly as the old flow did. A wrong code starts a fresh one at once.
+async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Result<(), String> {
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
+    use beebeeb_core::auth_flow::account_signin::{ClientInfo, EndReason, SignIn, SignInStep};
+
+    let headless = headless_flag || is_headless();
+    if !store_secrets_in_file {
+        if let Err(reason) = keyring_reachable() {
+            return Err(crate::credentials::refusal(&reason));
+        }
+    }
+    let api_url = load_config().api_url;
+    let http = crate::api::ApiClient::flow_http();
+    let mut fresh_codes = 0;
+
+    let signed_in = 'attempt: loop {
+        let info = ClientInfo {
+            client_id: crate::account_signin::CLIENT_ID.to_string(),
+            device_name: crate::account_signin::device_name(),
+            device_kind: "cli".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            redirect_uri: None,
+        };
+        println!("  {} Connecting to Beebeeb...", "→".custom_color(crate::colors::AMBER));
+        let (mut flow, req) = SignIn::start(info).map_err(|e| format!("Could not start the sign-in: {e}"))?;
+        let resp = crate::account_signin::send(&http, &api_url, &req, None).await?;
+        let shown = flow
+            .on_started(resp)
+            .map_err(|e| format!("Beebeeb did not start the sign-in: {e}"))?;
+
+        if headless {
+            print_headless_block(&shown.typed_code, &shown.verification_uri);
+        } else {
+            print_browser_block(&shown.typed_code, &shown.verification_uri);
+            // Best-effort: the address is already on screen.
+            let _ = open::that(&shown.verification_uri);
+        }
+
+        let countdown = spawn_countdown(shown.expires_in);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(shown.expires_in + 30);
+        let step = loop {
+            let wait = match flow.poll() {
+                Ok(req) => {
+                    let resp = crate::account_signin::send(&http, &api_url, &req, None).await;
+                    match resp {
+                        Ok(resp) => match flow.on_token(resp) {
+                            SignInStep::Waiting { secs } => secs,
+                            other => break other,
+                        },
+                        // No network for a moment: keep waiting until the code expires.
+                        Err(_) => shown.interval,
+                    }
+                }
+                Err(e) => {
+                    countdown.abort();
+                    eprint!("\r\x1b[2K");
+                    return Err(format!("Sign-in failed: {e}"));
+                }
+            };
+            if std::time::Instant::now() >= deadline {
+                break SignInStep::Ended(EndReason::Expired);
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(wait.max(1))).await;
+        };
+        countdown.abort();
+        eprint!("\r\x1b[2K");
+
+        match step {
+            SignInStep::Done(done) => break 'attempt done,
+            SignInStep::Ended(EndReason::WrongCode) if fresh_codes < 3 => {
+                fresh_codes += 1;
+                println!(
+                    "  {}",
+                    "The code did not match. Here is a fresh one.".custom_color(crate::colors::INK_DIM)
+                );
+            }
+            SignInStep::Ended(EndReason::WrongCode) => return Err("The code did not match. Run `bb login` again.".into()),
+            SignInStep::Ended(EndReason::Denied) => return Err("The sign-in was refused on your other device.".into()),
+            SignInStep::Ended(EndReason::Expired) => {
+                return Err("Timed out waiting for the approval. Run `bb login` again.".into());
+            }
+            SignInStep::Ended(EndReason::Failed) => return Err("Sign-in failed. Run `bb login` again.".into()),
+            SignInStep::Waiting { .. } => unreachable!("the poll loop only leaves on a final step"),
+        }
+    };
+
+    let token = signed_in
+        .session_token
+        .as_ref()
+        .ok_or("Missing session_token in credentials")?;
+    let master_key = Zeroizing::new(B64.encode(signed_in.master_key.as_bytes()));
+    let email = signed_in.email.as_str();
+    let secrets = Secrets {
+        master_key: Some(master_key),
+        session_token: Some(Zeroizing::new(token.as_str().to_string())),
+    };
+    let store = match save_login(&api_url, email, &secrets, store_secrets_in_file) {
+        Ok(store) => store,
+        Err(e) => {
+            // The server already made a session for this sign-in; nothing here keeps it, so end it.
+            let _ = crate::api::ApiClient::for_session(&api_url, token).logout().await;
+            return Err(e);
+        }
+    };
+    print_logged_in(email, store);
+    Ok(())
+}
+
+fn print_logged_in(email: &str, store: CredentialStore) {
+    println!();
+    println!(
+        "  {} Logged in as {}",
+        "✓".green(),
+        email.custom_color(crate::colors::AMBER)
+    );
+    if store == CredentialStore::File {
+        crate::credentials::print_once(&[Notice::Unencrypted {
+            path: crate::config::credentials_path(),
+        }]);
+    }
+}
+
 // ─── Entry point ─────────────────────────────────────────────────────────────
 
 pub async fn run(headless: bool, store_secrets_in_file: bool) -> Result<(), String> {
@@ -370,6 +484,10 @@ pub async fn run(headless: bool, store_secrets_in_file: bool) -> Result<(), Stri
         }
     }
 
+    // The shared flow when the server announces it; the old WebSocket flow only when it does not.
+    if crate::account_signin::server_has_shared_flow(&config.api_url).await {
+        return shared_login(headless, store_secrets_in_file).await;
+    }
     browser_login(headless, store_secrets_in_file).await
 }
 
