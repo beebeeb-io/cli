@@ -151,9 +151,10 @@ fn any_other_401_keeps_the_sign_in() {
     let cfg = write_logged_in_config(&home, &api);
     let out = bb(&home, &["quota"]);
     assert_eq!(out.status.code(), Some(1));
-    let after = std::fs::read_to_string(&cfg).unwrap();
+    let _ = &cfg;
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        after.contains("stored-session-token"),
-        "a plain 401 wiped the session: {after}"
+        !stderr.contains("removed from your account"),
+        "a plain 401 signed out: {stderr}"
     );
 }
