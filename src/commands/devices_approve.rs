@@ -7,8 +7,8 @@ use colored::Colorize;
 use crate::account_signin::{is_device_revoked, send, sign_out_revoked};
 use crate::api::ApiClient;
 use crate::config::load_config;
-use beebeeb_core::auth_flow::account_signin::{Approval, ApprovalStep, EndReason, RequestFacts};
 use beebeeb_core::auth_flow::HttpRequest;
+use beebeeb_core::auth_flow::account_signin::{Approval, ApprovalStep, EndReason, RequestFacts};
 
 fn read_line(prompt: &str) -> Result<String, String> {
     use std::io::{BufRead, Write};

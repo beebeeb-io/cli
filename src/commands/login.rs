@@ -11,7 +11,7 @@ use crate::env_detect::is_headless;
 // ─── WebSocket device-auth login ─────────────────────────────────────────────
 
 async fn browser_login(headless_flag: bool, store_secrets_in_file: bool) -> Result<(), String> {
-    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
     use beebeeb_core::cli_auth::CliEphemeralKey;
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -333,7 +333,7 @@ fn spawn_countdown(total_secs: u64) -> tokio::task::JoinHandle<()> {
 /// `bb login` on the shared flow: show the address and the 12-character code, open the browser at the plain
 /// address, poll, then store the sign-in exactly as the old flow did. A wrong code starts a fresh one at once.
 async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Result<(), String> {
-    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
     use beebeeb_core::auth_flow::account_signin::{ClientInfo, EndReason, SignIn, SignInStep};
 
     let headless = headless_flag || is_headless();
@@ -408,7 +408,7 @@ async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Resul
                 );
             }
             SignInStep::Ended(EndReason::WrongCode) => {
-                return Err("The code did not match. Run `bb login` again.".into())
+                return Err("The code did not match. Run `bb login` again.".into());
             }
             SignInStep::Ended(EndReason::Denied) => return Err("The sign-in was refused on your other device.".into()),
             SignInStep::Ended(EndReason::Expired) => {

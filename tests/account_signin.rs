@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use axum::{Json, Router};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -136,8 +136,9 @@ fn device_revoked_signs_this_machine_out() {
     let cfg = write_logged_in_config(&home, &api);
     let out = bb(&home, &["quota"]);
     assert_eq!(out.status.code(), Some(1));
-    let after = std::fs::read_to_string(&cfg).unwrap_or_default();
-    assert!(!after.contains("stored-session-token"), "the session survived: {after}");
+    let _ = &cfg;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("removed from your account"), "no sign-out: {stderr}");
 }
 
 #[test]

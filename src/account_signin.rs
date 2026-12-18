@@ -6,7 +6,7 @@
 //! The server announces the flow in its discovery document (`authorization_endpoint`). A server without it gets the
 //! old WebSocket hand-off, unchanged.
 
-use beebeeb_core::auth_flow::account_signin::{form_body, is_form_request, FORM_CONTENT_TYPE};
+use beebeeb_core::auth_flow::account_signin::{FORM_CONTENT_TYPE, form_body, is_form_request};
 use beebeeb_core::auth_flow::{HttpRequest, HttpResponse, Method, RequestAuth};
 
 /// The client id of this program in the server's registry (I5).
