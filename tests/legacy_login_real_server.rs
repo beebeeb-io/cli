@@ -24,19 +24,47 @@ fn scratch() -> PathBuf {
 #[test]
 #[ignore = "needs a running server main on loopback (BB_REAL_SERVER_URL)"]
 fn legacy_login_completes_against_a_server_without_account_signin() {
-    let api = std::env::var("BB_REAL_SERVER_URL").expect("BB_REAL_SERVER_URL must be set; this test never passes vacuously");
-    assert!(api.starts_with("http://127.0.0.1") || api.starts_with("http://localhost"), "loopback only");
+    let api =
+        std::env::var("BB_REAL_SERVER_URL").expect("BB_REAL_SERVER_URL must be set; this test never passes vacuously");
+    assert!(
+        api.starts_with("http://127.0.0.1") || api.starts_with("http://localhost"),
+        "loopback only"
+    );
     let home = scratch();
-    std::fs::write(home.join(".config/beebeeb/config.json"), json!({ "api_url": api }).to_string()).unwrap();
+    std::fs::write(
+        home.join(".config/beebeeb/config.json"),
+        json!({ "api_url": api }).to_string(),
+    )
+    .unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bb"))
-        .args(["login", "--headless"])
+    // BB_REAL_BLOCKING_OPENER=1: a desktop whose "open this URL" helper never returns (a browser that stays in
+    // the foreground), so `bb login` is NOT headless and meets it.
+    let blocking = std::env::var("BB_REAL_BLOCKING_OPENER").is_ok();
+    let bin_dir = home.join("fakebin");
+    if blocking {
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        for name in ["xdg-open", "gio", "gnome-open", "kde-open", "wslview"] {
+            let p = bin_dir.join(name);
+            std::fs::write(&p, "#!/bin/sh\nsleep 300\n").unwrap();
+            let mut perm = std::fs::metadata(&p).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o755);
+            std::fs::set_permissions(&p, perm).unwrap();
+        }
+    }
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bb"));
+    cmd.arg("login");
+    if blocking {
+        let path = format!("{}:{}", bin_dir.display(), std::env::var("PATH").unwrap_or_default());
+        cmd.env("PATH", path).env("DISPLAY", ":99");
+    } else {
+        cmd.arg("--headless").env("BB_LOGIN_HEADLESS", "1");
+    }
+    let mut child = cmd
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("BB_CONFIG_DIR", home.join(".config/beebeeb"))
         .env("BB_NO_UPDATE", "1")
         .env("BB_STORE_SECRETS_IN_FILE", "1")
-        .env("BB_LOGIN_HEADLESS", "1")
         .env("NO_COLOR", "1")
         .env("BB_REFUSE_NON_LOOPBACK_API", "1")
         .stdout(Stdio::piped())
@@ -57,6 +85,13 @@ fn legacy_login_completes_against_a_server_without_account_signin() {
     }
     let code = code.unwrap_or_else(|| panic!("bb printed no code: {seen}"));
 
+    // A person takes a while to approve: BB_REAL_APPROVE_DELAY_SECS waits before the browser's side starts.
+    if let Some(s) = std::env::var("BB_REAL_APPROVE_DELAY_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_secs(s));
+    }
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
         let http = reqwest::Client::new();
@@ -65,28 +100,55 @@ fn legacy_login_completes_against_a_server_without_account_signin() {
             .post(format!("{api}/api/v1/auth/signup"))
             .header("X-Beebeeb-Client", "web")
             .json(&json!({ "email": email, "password": PASSWORD }))
-            .send().await.unwrap().json().await.unwrap();
-        let browser = signup["session_token"].as_str().expect("signup gave no session").to_string();
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let browser = signup["session_token"]
+            .as_str()
+            .expect("signup gave no session")
+            .to_string();
 
         let pubkey: Value = http
             .get(format!("{api}/api/v1/auth/cli-pubkey"))
             .query(&[("code", code.as_str())])
-            .bearer_auth(&browser).send().await.unwrap().json().await.unwrap();
+            .bearer_auth(&browser)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         let cli_pub = B64.decode(pubkey["ecdh_public_key_b64"].as_str().unwrap()).unwrap();
 
         let confirm: Value = http
             .post(format!("{api}/api/v1/auth/confirm"))
             .bearer_auth(&browser)
             .json(&json!({ "password": PASSWORD, "purpose": "cli_device_approval", "cli_code": code }))
-            .send().await.unwrap().json().await.unwrap();
-        let token = confirm["confirmation_token"].as_str().expect("no step-up token").to_string();
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let token = confirm["confirmation_token"]
+            .as_str()
+            .expect("no step-up token")
+            .to_string();
 
         let minted: Value = http
             .post(format!("{api}/api/v1/auth/cli-session"))
             .bearer_auth(&browser)
             .header("X-Confirm-Token", &token)
             .json(&json!({ "user_code": code }))
-            .send().await.unwrap().json().await.unwrap();
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         let cli_session = minted["session_token"].as_str().expect("no cli session").to_string();
 
         let plain = json!({
@@ -105,7 +167,9 @@ fn legacy_login_completes_against_a_server_without_account_signin() {
                 "encrypted_payload_b64": B64.encode(&sealed.ciphertext),
                 "browser_ecdh_public_b64": B64.encode(&sealed.approver_public),
             }))
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert!(resp.status().is_success(), "cli-authorize: {}", resp.status());
     });
 
@@ -126,5 +190,8 @@ fn legacy_login_completes_against_a_server_without_account_signin() {
         rest.push_str(&l);
         rest.push('\n');
     }
-    assert!(status.success() && rest.contains("Logged in as"), "login did not finish: {rest}");
+    assert!(
+        status.success() && rest.contains("Logged in as"),
+        "login did not finish: {rest}"
+    );
 }

@@ -81,7 +81,7 @@ async fn browser_login(headless_flag: bool, store_secrets_in_file: bool) -> Resu
     } else {
         print_browser_block(&user_code, &verification_uri);
         // Best-effort — we already showed the URL above.
-        let _ = open::that(&verification_uri);
+        open_in_background(verification_uri.clone());
     }
 
     // 6. Wait up to `expires_in` seconds (default 5 min) for browser to authorize.
@@ -178,6 +178,14 @@ async fn browser_login(headless_flag: bool, store_secrets_in_file: bool) -> Resu
 
     print_logged_in(email, store);
     Ok(())
+}
+
+/// Open the browser without waiting for it. `open::that` waits for the helper (`xdg-open`, a browser that stays in the
+/// foreground) to exit; if that never happens the sign-in must still finish, so the call runs on its own thread.
+fn open_in_background(url: String) {
+    std::thread::spawn(move || {
+        let _ = open::that(&url);
+    });
 }
 
 // ─── Init frame ──────────────────────────────────────────────────────────────
@@ -366,7 +374,7 @@ async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Resul
         } else {
             print_browser_block(&shown.typed_code, &shown.verification_uri);
             // Best-effort: the address is already on screen.
-            let _ = open::that(&shown.verification_uri);
+            open_in_background(shown.verification_uri.clone());
         }
 
         let countdown = spawn_countdown(shown.expires_in);
