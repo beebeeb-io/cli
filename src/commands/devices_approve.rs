@@ -65,24 +65,27 @@ fn ended(reason: EndReason) -> String {
 fn failure(e: AuthFlowError) -> String {
     match e.code() {
         "request_not_found" => "No waiting sign-in has that code. It may have expired or been used.".to_string(),
+        "invalid_credentials" => "The sign-in of this computer has ended. Run `bb login` and try again.".to_string(),
         "rate_limited" => "Too many wrong codes. Wait a few minutes and try again.".to_string(),
         _ => format!("The approval failed ({e})."),
     }
 }
 
-/// Send a request; a `device_revoked` answer signs this machine out.
+/// Send a request; a `device_revoked` answer signs this machine out. None: no answer came.
 async fn call(
     http: &reqwest::Client,
     api_url: &str,
     token: &str,
     req: &HttpRequest,
-) -> Result<beebeeb_core::auth_flow::HttpResponse, String> {
-    let resp = send(http, api_url, req, Some(token)).await?;
+) -> Result<Option<beebeeb_core::auth_flow::HttpResponse>, String> {
+    let Ok(resp) = send(http, api_url, req, Some(token)).await else {
+        return Ok(None);
+    };
     if is_device_revoked(resp.status, &resp.body.to_string()) {
         sign_out_revoked();
         return Err("This device was removed from your account.".into());
     }
-    Ok(resp)
+    Ok(Some(resp))
 }
 
 pub async fn run(code: Option<String>, assume_yes: bool) -> Result<(), String> {
@@ -105,20 +108,51 @@ pub async fn run(code: Option<String>, assume_yes: bool) -> Result<(), String> {
         Some(c) => c,
         None => read_line("  Code shown on the other device: ")?,
     };
+    // A Station shows 8 characters; it is approved in Station or on the account page, never here.
+    if typed.chars().filter(|c| c.is_ascii_alphanumeric()).count() != 12 {
+        return Err("A code has 12 letters and digits, like ABCD-EFGH-JKLM. A Station shows 8: approve it in Station or at account.beebeeb.io/device. Nothing was sent.".into());
+    }
     let (mut approval, mut req) = Approval::from_typed(&typed)
         .map_err(|_| "A code has 12 letters and digits, like ABCD-EFGH-JKLM.".to_string())?;
 
+    // How many errors in a row the check of a typed code survives.
+    const MAX_ERRORS: u32 = 6;
+    let mut errors = 0u32;
     loop {
-        let resp = call(&http, &api_url, &token, &req).await?;
-        let step = match approval.on_response(resp) {
-            Ok(step) => step,
-            Err(e) => match approval.poll() {
-                Ok(next) => {
+        let Some(resp) = call(&http, &api_url, &token, &req).await? else {
+            match approval.poll() {
+                Ok(next) if errors < MAX_ERRORS => {
+                    errors += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     req = next;
                     continue;
                 }
-                Err(_) => return Err(failure(e)),
-            },
+                _ if approval.facts().is_none() => {
+                    return Err("Could not reach Beebeeb. Check your connection and try again.".into());
+                }
+                _ => return Err("Could not reach Beebeeb. Look at the other device before you try again.".into()),
+            }
+        };
+        let (status, wait) = (resp.status, resp.retry_after_secs);
+        let step = match approval.on_response(resp) {
+            Ok(step) => {
+                errors = 0;
+                step
+            }
+            Err(e) => {
+                if matches!(status, 401 | 403) || errors >= MAX_ERRORS {
+                    return Err(failure(e));
+                }
+                match approval.poll() {
+                    Ok(next) => {
+                        errors += 1;
+                        tokio::time::sleep(std::time::Duration::from_secs(wait.unwrap_or(2).clamp(1, 60))).await;
+                        req = next;
+                        continue;
+                    }
+                    Err(_) => return Err(failure(e)),
+                }
+            }
         };
         match step {
             ApprovalStep::Send(next) => req = next,
