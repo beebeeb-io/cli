@@ -7,7 +7,7 @@ use colored::Colorize;
 use crate::account_signin::{is_device_revoked, send, sign_out_revoked};
 use crate::api::ApiClient;
 use crate::config::load_config;
-use beebeeb_core::auth_flow::HttpRequest;
+use beebeeb_core::auth_flow::{AuthFlowError, HttpRequest};
 use beebeeb_core::auth_flow::account_signin::{Approval, ApprovalStep, EndReason, RequestFacts};
 
 fn read_line(prompt: &str) -> Result<String, String> {
@@ -57,7 +57,16 @@ fn ended(reason: EndReason) -> String {
         EndReason::Denied => "The request was refused.".into(),
         EndReason::WrongCode => "That code did not match. Check it on the other device and try again.".into(),
         EndReason::Expired => "That code expired. Start a fresh sign-in on the other device.".into(),
+        EndReason::ProductOff => "This account does not have the app that asked to sign in. Nothing was approved.".into(),
         EndReason::Failed => "The approval failed. Nothing was approved.".into(),
+    }
+}
+
+fn failure(e: AuthFlowError) -> String {
+    match e.code() {
+        "request_not_found" => "No waiting sign-in has that code. It may have expired or been used.".to_string(),
+        "rate_limited" => "Too many wrong codes. Wait a few minutes and try again.".to_string(),
+        _ => format!("The approval failed ({e})."),
     }
 }
 
@@ -101,11 +110,16 @@ pub async fn run(code: Option<String>, assume_yes: bool) -> Result<(), String> {
 
     loop {
         let resp = call(&http, &api_url, &token, &req).await?;
-        let step = approval.on_response(resp).map_err(|e| match e.code() {
-            "request_not_found" => "No waiting sign-in has that code. It may have expired or been used.".to_string(),
-            "rate_limited" => "Too many wrong codes. Wait a few minutes and try again.".to_string(),
-            _ => format!("The approval failed ({e})."),
-        })?;
+        let step = match approval.on_response(resp) {
+            Ok(step) => step,
+            Err(e) => match approval.poll() {
+                Ok(next) => {
+                    req = next;
+                    continue;
+                }
+                Err(_) => return Err(failure(e)),
+            },
+        };
         match step {
             ApprovalStep::Send(next) => req = next,
             ApprovalStep::WaitForDevice { secs } => {

@@ -350,7 +350,9 @@ async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Resul
             return Err(crate::credentials::refusal(&reason));
         }
     }
-    let api_url = load_config().api_url;
+    let config = load_config();
+    let api_url = config.api_url;
+    let account_origin = config.account_origin;
     let http = crate::api::ApiClient::flow_http();
     let mut fresh_codes = 0;
 
@@ -361,6 +363,7 @@ async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Resul
             device_kind: "cli".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             redirect_uri: None,
+            account_origin: account_origin.clone(),
         };
         println!("  {} Connecting to Beebeeb...", "→".custom_color(crate::colors::AMBER));
         let (mut flow, req) = SignIn::start(info).map_err(|e| format!("Could not start the sign-in: {e}"))?;
@@ -421,6 +424,9 @@ async fn shared_login(headless_flag: bool, store_secrets_in_file: bool) -> Resul
             SignInStep::Ended(EndReason::Denied) => return Err("The sign-in was refused on your other device.".into()),
             SignInStep::Ended(EndReason::Expired) => {
                 return Err("Timed out waiting for the approval. Run `bb login` again.".into());
+            }
+            SignInStep::Ended(EndReason::ProductOff) => {
+                return Err("This account does not have the app that asked to sign in. Turn it on at app.beebeeb.io, then try again.".into());
             }
             SignInStep::Ended(EndReason::Failed) => return Err("Sign-in failed. Run `bb login` again.".into()),
             SignInStep::Waiting { .. } => unreachable!("the poll loop only leaves on a final step"),

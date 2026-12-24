@@ -1,6 +1,6 @@
 //! `config.json` and the sign-in it points to (LD-0029).
 //!
-//! `config.json` holds only `api_url`, `email` and the `credential_store` marker. The master key and the session
+//! `config.json` holds only `api_url`, `email`, the optional `account_origin` and the `credential_store` marker. The master key and the session
 //! token live in the OS keyring, or, on the explicit opt-in, in `credentials.json` (`credentials`). Every file here
 //! is written through `private_file`: atomically, never readable by anyone else at any moment.
 //!
@@ -23,6 +23,8 @@ static API_URL_OVERRIDE: OnceLock<String> = OnceLock::new();
 #[derive(Clone)]
 pub struct Config {
     pub api_url: String,
+    /// Where the account page is for a test server (`http://localhost:<port>`); without it, the public page.
+    pub account_origin: Option<String>,
     /// Wiped from memory on drop, like the key.
     pub session_token: Option<Zeroizing<String>>,
     pub email: Option<String>,
@@ -48,6 +50,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             api_url: DEFAULT_API_URL.to_string(),
+            account_origin: None,
             session_token: None,
             email: None,
             master_key: None,
@@ -60,6 +63,7 @@ impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Config")
             .field("api_url", &self.api_url)
+            .field("account_origin", &self.account_origin)
             .field("email", &self.email)
             .field("session_token", &self.session_token.as_ref().map(|_| "<hidden>"))
             .field("master_key", &self.master_key.as_ref().map(|_| "<hidden>"))
@@ -82,6 +86,8 @@ impl Config {
 #[derive(Clone, Serialize, Deserialize)]
 struct ConfigFile {
     api_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account_origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +115,7 @@ impl ConfigFile {
     fn pointing_at(&self, store: CredentialStore) -> Self {
         Self {
             api_url: self.api_url.clone(),
+            account_origin: self.account_origin.clone(),
             email: self.email.clone(),
             credential_store: Some(store),
             session_token: None,
@@ -225,6 +232,7 @@ pub(crate) fn load_from(
     };
     let config = Config {
         api_url: file.api_url.clone(),
+        account_origin: file.account_origin.clone(),
         email: file.email.clone(),
         ..Config::default()
     };
@@ -512,15 +520,16 @@ pub(crate) fn save_login_in(
     secrets: &Secrets,
     opt_in: bool,
 ) -> Result<CredentialStore, String> {
+    let previous = read_file(dir);
     let file = ConfigFile {
         api_url: api_url.to_string(),
+        account_origin: previous.as_ref().and_then(|p| p.account_origin.clone()),
         email: Some(email.to_string()),
         credential_store: None,
         session_token: None,
         master_key: None,
     };
     let account = file.account();
-    let previous = read_file(dir);
     let encoded = credentials::encode(secrets);
     let credentials_path = dir.join(CREDENTIALS_FILE);
     let store = match backend.set(&account, &encoded) {
