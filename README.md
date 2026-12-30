@@ -56,7 +56,7 @@ bb sync ~/vault /Documents  # Two-way sync, then watch for live changes
 | Command | What it does |
 | --- | --- |
 | `bb update` | Check for and install the latest CLI release now |
-| `bb signup` | Open the web signup. Accounts are created in the web app (a new account starts a trial that needs a payment method); the CLI only signs in |
+| `bb signup` | Open the web signup. Accounts are created in the web app, where you can start a 14-day trial without a card; the CLI only signs in |
 | `bb login` / `bb logout` | Start or end a session via browser device authorization |
 | `bb whoami` / `bb status` | Show email, device, region, quota, and account state (no plan yet, or trial ended and read-only) |
 | `bb quota` | Storage usage with a color-coded bar |
